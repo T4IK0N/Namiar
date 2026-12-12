@@ -10,9 +10,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,6 +46,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -63,6 +69,7 @@ import app.namiar.NamiarApp
 import app.namiar.protocol.Activity as Motion
 import app.namiar.protocol.MemberLocation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 // root composable: setup screen until registered, then the map screen
@@ -170,7 +177,24 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
     var dialog by remember { mutableIntStateOf(0) } // 0 = none, 1 = create circle, 2 = join circle
     var focus by remember { mutableStateOf(FocusRequest(null, 0)) } // camera request sent to the map
     var topH by remember { mutableIntStateOf(0) } // overlay heights in px, passed to the map as padding
-    var sheetH by remember { mutableIntStateOf(0) }
+    var sheetH by remember { mutableIntStateOf(0) } // full sheet height in px
+    var peekPx by remember { mutableIntStateOf(0) } // height of the part that stays visible when collapsed (handle + header)
+    var collapsed by remember { mutableStateOf(false) } // settled state of the sheet
+    var offsetPx by remember { mutableFloatStateOf(0f) } // how far the sheet is pushed down right now
+    val density = LocalDensity.current
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val peekVisiblePx = with(density) { 14.dp.roundToPx() } + peekPx + navBottomPx // visible height when collapsed
+    val maxOffsetPx = (sheetH - peekVisiblePx).coerceAtLeast(0).toFloat() // lowest position of the sheet
+    // the map is re-padded only after the sheet has settled, not on every drag frame
+    val mapBottomPx = if (collapsed) (sheetH - maxOffsetPx).roundToInt() else sheetH
+    val scope = rememberCoroutineScope()
+    // keeps the offset valid when the content (and so the sheet height) changes
+    LaunchedEffect(maxOffsetPx, collapsed) { offsetPx = if (collapsed) maxOffsetPx else 0f }
+    // animates to a snap point (0 = expanded, maxOffsetPx = collapsed), then records it
+    suspend fun settle(target: Float, velocity: Float = 0f) {
+        animate(offsetPx, target, velocity) { value, _ -> offsetPx = value }
+        collapsed = target > 0f
+    }
 
     // refresh "x min ago" labels every 30 s, only while the screen is visible
     val owner = LocalLifecycleOwner.current
@@ -187,7 +211,7 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
     }
     val fgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         val ok = res[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            res[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                res[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (ok) {
             val needBg = Build.VERSION.SDK_INT >= 29 && ContextCompat.checkSelfPermission(
                 ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION
@@ -203,7 +227,7 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        MembersMap(st.members, focus, topH, sheetH, Modifier.fillMaxSize()) // the map fills the whole screen
+        MembersMap(st.members, focus, topH, mapBottomPx, Modifier.fillMaxSize()) // the map fills the whole screen
 
         // top bar: circle switcher
         Column(
@@ -241,16 +265,32 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
         if (st.members.any { it.point != null }) {
             SmallFloatingActionButton(
                 onClick = { focus = FocusRequest(null, focus.tick + 1) },
-                modifier = Modifier.align(Alignment.BottomEnd).offset { IntOffset(0, -sheetH) }.padding(12.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).offset { IntOffset(0, -(sheetH - offsetPx.roundToInt())) }.padding(12.dp), // follows the sheet while it moves
                 containerColor = cs.surface,
                 contentColor = cs.primary,
                 shape = RoundedCornerShape(14.dp),
             ) { Icon(Icons.Default.LocationOn, "Pokaż wszystkich") }
         }
 
-        // bottom sheet: circle info, members, sharing switch
+        // bottom sheet: circle info, members, sharing switch (drag it down to collapse, up to expand)
         Surface(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { sheetH = it.height },
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .onSizeChanged { sheetH = it.height }
+                .offset { IntOffset(0, offsetPx.roundToInt()) }
+                .draggable(
+                    orientation = Orientation.Vertical,
+                    state = rememberDraggableState { delta -> offsetPx = (offsetPx + delta).coerceIn(0f, maxOffsetPx) },
+                    onDragStopped = { velocity ->
+                        // a fling decides first, otherwise snap to the nearer point
+                        val target = when {
+                            velocity > 800f -> maxOffsetPx
+                            velocity < -800f -> 0f
+                            offsetPx > maxOffsetPx / 2 -> maxOffsetPx
+                            else -> 0f
+                        }
+                        settle(target, velocity)
+                    },
+                ),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             color = cs.surface,
             shadowElevation = 20.dp,
@@ -259,18 +299,27 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
                 Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    Modifier.align(Alignment.CenterHorizontally).size(36.dp, 4.dp)
-                        .clip(CircleShape).background(cs.outline)
-                )
-                if (st.busy) LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
-
                 val sel = st.selected
+
+                // the part that stays on screen when the sheet is collapsed
+                Column(Modifier.onSizeChanged { peekPx = it.height }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // handle: drag it, or tap to collapse / expand
+                    Box(
+                        Modifier.fillMaxWidth().height(20.dp).clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { scope.launch { settle(if (collapsed) 0f else maxOffsetPx) } },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(36.dp, 4.dp).clip(CircleShape).background(cs.outline))
+                    }
+                    if (st.busy) LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
+                    if (sel != null) CircleHeader(sel.name, sel.inviteCode, st.members.size)
+                }
+
                 if (sel == null) {
                     EmptyCircles(onCreate = { dialog = 1 }, onJoin = { dialog = 2 })
                 } else {
-                    CircleHeader(sel.name, sel.inviteCode, st.members.size)
-
                     val sorted = remember(st.members, myId) { // "You" first, then alphabetical
                         st.members.sortedWith(
                             compareByDescending<MemberLocation> { it.userId == myId }.thenBy { it.name.lowercase() }
