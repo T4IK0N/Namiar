@@ -1,0 +1,77 @@
+package app.namiar.server
+
+import app.namiar.protocol.*
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.auth.authenticate
+import io.ktor.server.auth.jwt.JWTPrincipal
+import io.ktor.server.auth.principal
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.websocket.webSocket
+
+private val ApplicationCall.uid: String
+    get() = principal<JWTPrincipal>()!!.payload.subject
+
+fun Route.apiRoutes(hub: LiveHub, issueToken: (String) -> String) {
+    get("/health") { call.respondText("ok") }
+
+    post("/v1/register") {
+        val req = call.receive<RegisterRequest>()
+        val name = req.name.trim()
+        require(name.isNotEmpty() && name.length <= 64) { "Nieprawidłowe imię" }
+        val id = Repo.createUser(name)
+        call.respond(RegisterResponse(id, issueToken(id)))
+    }
+
+    authenticate("auth") {
+        get("/v1/circles") { call.respond(Repo.circlesOf(call.uid)) }
+
+        post("/v1/circles") {
+            val req = call.receive<CreateCircleRequest>()
+            val name = req.name.trim()
+            require(name.isNotEmpty() && name.length <= 64) { "Nieprawidłowa nazwa" }
+            call.respond(Repo.createCircle(call.uid, name))
+        }
+
+        post("/v1/circles/join") {
+            val req = call.receive<JoinCircleRequest>()
+            val circle = Repo.joinCircle(call.uid, req.inviteCode)
+            if (circle == null) call.respondText("Nie ma takiego kodu", status = HttpStatusCode.NotFound)
+            else call.respond(circle)
+        }
+
+        get("/v1/circles/{id}/members") {
+            val cid = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
+            if (!Repo.isMember(call.uid, cid)) return@get call.respond(HttpStatusCode.Forbidden)
+            call.respond(Repo.membersWithLast(cid))
+        }
+
+        post("/v1/locations") {
+            val uid = call.uid
+            val now = System.currentTimeMillis()
+            val points = call.receive<UploadBatch>().points
+                .filter { it.lat in -90.0..90.0 && it.lon in -180.0..180.0 && it.ts <= now + 60_000 }
+                .take(500)
+            if (points.isNotEmpty()) {
+                Repo.saveLocations(uid, points)
+                hub.publish(MemberLocation(uid, Repo.userName(uid), points.maxBy { it.ts }))
+            }
+            call.respond(UploadResponse(liveRequested = hub.isWatched(uid)))
+        }
+
+        webSocket("/v1/live") {
+            val uid = call.uid
+            val sub = hub.register(uid, Repo.peersOf(uid), this)
+            try {
+                for (frame in incoming) { /* the client is not sending anything; we are waiting for disconnection */ }
+            } finally {
+                hub.unregister(sub)
+            }
+        }
+    }
+}
