@@ -71,6 +71,11 @@ import app.namiar.protocol.MemberLocation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import android.content.Context
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.lifecycle.LifecycleEventObserver
 
 // root composable: setup screen until registered, then the map screen
 @Composable
@@ -385,6 +390,8 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
             dismissButton = { TextButton(onClick = { dialog = 0 }) { Text("Anuluj") } },
         )
     }
+
+    BackgroundSetupDialog(sharing = st.sharing)
 }
 
 // circle chip in the top bar
@@ -622,5 +629,106 @@ private fun friendlyError(raw: String?): String {
         "resolve" in e || "timeout" in e.lowercase() || "connect" in e.lowercase() || "Brak adresu" in e ->
             "Brak połączenia z serwerem. Sprawdź adres i internet."
         else -> e
+    }
+}
+
+// pokazuje się, gdy udostępnianie jest włączone, a system może ubić serwis w tle
+@Composable
+private fun BackgroundSetupDialog(sharing: Boolean) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val store = remember { (ctx.applicationContext as NamiarApp).store }
+    val owner = LocalLifecycleOwner.current
+    var batteryOk by remember { mutableStateOf(isIgnoringBattery(ctx)) }
+    var bgOk by remember { mutableStateOf(hasBackgroundLocation(ctx)) }
+    var dismissed by remember { mutableStateOf(store.get("setupDismissed") == "1") }
+
+    // po powrocie z ustawień od razu sprawdzamy, co użytkownik zmienił
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                batteryOk = isIgnoringBattery(ctx)
+                bgOk = hasBackgroundLocation(ctx)
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+
+    if (!sharing || dismissed || (batteryOk && bgOk)) return
+
+    AlertDialog(
+        onDismissRequest = {},
+        shape = RoundedCornerShape(28.dp),
+        containerColor = cs.surface,
+        title = { Text("Żeby lokalizacja działała w tle") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(
+                    "Telefon może usypiać aplikację, gdy z niej nie korzystasz. " +
+                            "Wtedy bliscy przestają Cię widzieć na mapie. Zmień dwa ustawienia:",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+                )
+                SetupStep(
+                    done = bgOk,
+                    title = "Lokalizacja: „Zawsze zezwalaj”",
+                    desc = "Bez tego lokalizacja działa tylko przy otwartej aplikacji.",
+                    action = "Otwórz ustawienia",
+                    onClick = { openAppSettings(ctx) },
+                )
+                SetupStep(
+                    done = batteryOk,
+                    title = "Bateria: „Bez ograniczeń”",
+                    desc = "Wyłącza oszczędzanie baterii dla Namiaru, więc system go nie zabije.",
+                    action = "Zmień",
+                    onClick = { requestIgnoreBattery(ctx) },
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { dismissed = true; store.put("setupDismissed", "1") },
+                shape = RoundedCornerShape(14.dp),
+            ) { Text(if (batteryOk && bgOk) "Gotowe" else "Później") }
+        },
+    )
+}
+
+@Composable
+private fun SetupStep(done: Boolean, title: String, desc: String, action: String, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(if (done) cs.primaryContainer else cs.surfaceVariant).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text((if (done) "✓ " else "") + title, style = MaterialTheme.typography.titleSmall)
+        Text(desc, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+        if (!done) TextButton(onClick = onClick, contentPadding = PaddingValues(0.dp)) { Text(action) }
+    }
+}
+
+private fun isIgnoringBattery(ctx: Context): Boolean =
+    ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+
+private fun hasBackgroundLocation(ctx: Context): Boolean =
+    Build.VERSION.SDK_INT < 29 || ContextCompat.checkSelfPermission(
+        ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+
+private fun openAppSettings(ctx: Context) {
+    ctx.startActivity(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))
+    )
+}
+
+private fun requestIgnoreBattery(ctx: Context) {
+    try {
+        ctx.startActivity(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+        )
+    } catch (_: Exception) {
+        // niektóre telefony nie mają tego okna, wtedy pokazujemy ustawienia aplikacji
+        openAppSettings(ctx)
     }
 }

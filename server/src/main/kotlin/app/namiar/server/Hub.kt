@@ -17,8 +17,9 @@ class LiveHub {
     private val byPeer = ConcurrentHashMap<String, MutableSet<LiveSub>>()
 
     fun register(viewerId: String, peers: Set<String>, session: WebSocketSession): LiveSub {
-        val sub = LiveSub(viewerId, peers, session)
-        peers.forEach { byPeer.computeIfAbsent(it) { ConcurrentHashMap.newKeySet() }.add(sub) }
+        val all = peers + viewerId   // widz słucha też samego siebie
+        val sub = LiveSub(viewerId, all, session)
+        all.forEach { byPeer.computeIfAbsent(it) { ConcurrentHashMap.newKeySet() }.add(sub) }
         return sub
     }
 

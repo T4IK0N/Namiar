@@ -63,30 +63,24 @@ class TrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopTracking()
-                return START_NOT_STICKY
-            }
-            ACTION_RESUME -> {
-                if (idle) leaveIdle()
-                return START_STICKY
-            }
+        if (intent?.action == ACTION_STOP) {
+            stopTracking()
+            return START_NOT_STICKY
         }
         ServiceCompat.startForeground(
             this, NOTIF_ID, notification("Udostępniam lokalizację"),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         )
+        if (intent?.action == ACTION_RESUME) { // wyjście z geofence'a
+            anchor = null
+            mode = TrackMode.WALKING
+        }
         idle = false
         removeGeofence()
         startUpdates()
+        requestFirstFix() // pierwszy punkt od razu, bez czekania na interwał
         return START_STICKY
     }
-
-    private fun canIdle() =
-        Build.VERSION.SDK_INT < 29 ||
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
 
     @SuppressLint("MissingPermission")
     private fun startUpdates() {
@@ -99,8 +93,24 @@ class TrackingService : Service() {
             .setMinUpdateDistanceMeters(p.minDistanceM)
             .setWaitForAccurateLocation(false)
             .build()
+        fused.removeLocationUpdates(callback) // bez podwójnej rejestracji
         fused.requestLocationUpdates(req, callback, Looper.getMainLooper())
     }
+
+    @SuppressLint("MissingPermission")
+    private fun requestFirstFix() {
+        val req = CurrentLocationRequest.Builder()
+            .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+            .setMaxUpdateAgeMillis(10_000)
+            .setDurationMillis(15_000)
+            .build()
+        fused.getCurrentLocation(req, null).addOnSuccessListener { loc -> loc?.let(::onLocation) }
+    }
+
+    private fun canIdle() =
+        Build.VERSION.SDK_INT < 29 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
 
     private fun restartUpdates() {
         fused.removeLocationUpdates(callback)
@@ -168,15 +178,6 @@ class TrackingService : Service() {
         val request = GeofencingRequest.Builder().setInitialTrigger(0).addGeofence(fence).build()
         geofencing.addGeofences(request, geofencePendingIntent())
         notify("Postój: GPS uśpiony")
-    }
-
-    private fun leaveIdle() {
-        idle = false
-        anchor = null
-        mode = TrackMode.WALKING
-        removeGeofence()
-        startUpdates()
-        notify("Udostępniam lokalizację")
     }
 
     private fun stopTracking() {
