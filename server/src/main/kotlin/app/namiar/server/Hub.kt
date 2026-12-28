@@ -3,6 +3,7 @@ package app.namiar.server
 import app.namiar.protocol.MemberLocation
 import io.ktor.websocket.Frame
 import io.ktor.websocket.WebSocketSession
+import io.ktor.websocket.close
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
@@ -30,6 +31,13 @@ class LiveHub {
                 if (set.isEmpty()) byPeer.remove(p, set)
             }
         }
+    }
+
+    // closes the sockets of these viewers; they reconnect with a fresh peer list and reload data
+    suspend fun reconnect(viewers: Set<String>) {
+        byPeer.values.flatten().distinct()
+            .filter { it.viewerId in viewers }
+            .forEach { runCatching { it.session.close() } }
     }
 
     fun isWatched(userId: String): Boolean = byPeer[userId]?.isNotEmpty() == true

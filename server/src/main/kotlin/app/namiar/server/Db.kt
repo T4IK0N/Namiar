@@ -8,6 +8,7 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.exposed.sql.*
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -26,6 +27,7 @@ object Circles : Table("circles") {
     val id = varchar("id", 36)
     val name = varchar("name", 64)
     val inviteCode = varchar("invite_code", 12).uniqueIndex()
+    val ownerId = varchar("owner_id", 36).nullable()
     override val primaryKey = PrimaryKey(id)
 }
 
@@ -68,7 +70,7 @@ object Db {
             minimumIdle = 1
         })
         Database.connect(ds)
-        transaction { SchemaUtils.create(Users, Circles, Memberships, Locations, LastLocations) }
+        transaction { SchemaUtils.createMissingTablesAndColumns(Users, Circles, Memberships, Locations, LastLocations) }
     }
 }
 
@@ -106,23 +108,41 @@ object Repo {
         val cid = UUID.randomUUID().toString()
         val code = newCode()
         db {
-            Circles.insert { it[id] = cid; it[Circles.name] = name; it[inviteCode] = code }
+            Circles.insert { it[id] = cid; it[Circles.name] = name; it[inviteCode] = code; it[ownerId] = owner }
             Memberships.insert { it[userId] = owner; it[circleId] = cid }
         }
-        return CircleDto(cid, name, code)
+        return CircleDto(cid, name, code, owner)
     }
 
     suspend fun joinCircle(user: String, code: String): CircleDto? = db {
         val row = Circles.selectAll().where { Circles.inviteCode eq code.trim().uppercase() }.singleOrNull()
             ?: return@db null
         Memberships.insertIgnore { it[userId] = user; it[circleId] = row[Circles.id] }
-        CircleDto(row[Circles.id], row[Circles.name], row[Circles.inviteCode])
+        CircleDto(row[Circles.id], row[Circles.name], row[Circles.inviteCode], row[Circles.ownerId])
     }
 
     suspend fun circlesOf(user: String): List<CircleDto> = db {
         Memberships.join(Circles, JoinType.INNER, Memberships.circleId, Circles.id)
             .selectAll().where { Memberships.userId eq user }
-            .map { CircleDto(it[Circles.id], it[Circles.name], it[Circles.inviteCode]) }
+            .map { CircleDto(it[Circles.id], it[Circles.name], it[Circles.inviteCode], it[Circles.ownerId]) }
+    }
+
+    suspend fun renameUser(id: String, name: String) {
+        db { Users.update({ Users.id eq id }) { it[Users.name] = name } }
+        nameCache[id] = name
+    }
+
+    /** false when [user] is not the creator of the circle **/
+    suspend fun renameCircle(user: String, circle: String, name: String): Boolean = db {
+        Circles.update({ (Circles.id eq circle) and (Circles.ownerId eq user) }) { it[Circles.name] = name } > 0
+    }
+
+    // the owner leaving hands the circle over to another member; an empty circle is deleted
+    suspend fun leaveCircle(user: String, circle: String) = db {
+        Memberships.deleteWhere { (userId eq user) and (circleId eq circle) }
+        val next = Memberships.selectAll().where { Memberships.circleId eq circle }.firstOrNull()?.get(Memberships.userId)
+        if (next == null) Circles.deleteWhere { id eq circle }
+        else Circles.update({ (Circles.id eq circle) and (Circles.ownerId eq user) }) { it[ownerId] = next }
     }
 
     suspend fun isMember(user: String, circle: String): Boolean = db {

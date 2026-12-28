@@ -71,13 +71,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cs = client.circles()
         _state.update { st ->
             val keep = selectId ?: st.selected?.id
-            st.copy(circles = cs, selected = cs.find { it.id == keep } ?: cs.firstOrNull())
+            val sel = cs.find { it.id == keep } ?: cs.firstOrNull()
+            st.copy(circles = cs, selected = sel, members = if (sel?.id == st.selected?.id) st.members else emptyList())
         }
         restartWatching()
     }
 
     fun createCircle(name: String) = launchSafe { loadCircles(client.createCircle(name.trim()).id) }
     fun joinCircle(code: String) = launchSafe { loadCircles(client.joinCircle(code).id) }
+
+    val myName: String get() = na.store.get("name") ?: ""
+    fun renameMe(name: String) = launchSafe { client.renameMe(name.trim()); loadCircles() }
+    fun renameCircle(id: String, name: String) = launchSafe { client.renameCircle(id, name.trim()); loadCircles() }
+    fun leaveCircle(id: String) = launchSafe { client.leaveCircle(id); loadCircles() }
 
     fun select(c: CircleDto) {
         _state.update { it.copy(selected = c, members = emptyList()) }
@@ -92,12 +98,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val circle = _state.value.selected ?: return
         if (!foreground) return
         liveJob = viewModelScope.launch {
-            try {
-                _state.update { it.copy(members = client.members(circle.id)) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {}
             while (isActive) {
+                // reloaded on every (re)connect: the server drops the socket when a circle changes
+                try {
+                    val cs = client.circles()
+                    val members = client.members(circle.id)
+                    _state.update { st ->
+                        st.copy(circles = cs, selected = cs.find { it.id == circle.id } ?: st.selected, members = members)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
                 try {
                     client.liveUpdates().collect { m ->
                         _state.update { st ->

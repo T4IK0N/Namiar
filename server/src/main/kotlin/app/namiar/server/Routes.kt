@@ -10,6 +10,8 @@ import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.patch
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.websocket.webSocket
@@ -42,7 +44,36 @@ fun Route.apiRoutes(hub: LiveHub, issueToken: (String) -> String) {
             val req = call.receive<JoinCircleRequest>()
             val circle = Repo.joinCircle(call.uid, req.inviteCode)
             if (circle == null) call.respondText("Nie ma takiego kodu", status = HttpStatusCode.NotFound)
-            else call.respond(circle)
+            else {
+                hub.reconnect(Repo.peersOf(call.uid))
+                call.respond(circle)
+            }
+        }
+
+        patch("/v1/me") {
+            val name = call.receive<RegisterRequest>().name.trim()
+            require(name.isNotEmpty() && name.length <= 64) { "Nieprawidłowe imię" }
+            Repo.renameUser(call.uid, name)
+            hub.reconnect(Repo.peersOf(call.uid) + call.uid)
+            call.respond(HttpStatusCode.NoContent)
+        }
+
+        patch("/v1/circles/{id}") {
+            val cid = call.parameters["id"] ?: return@patch call.respond(HttpStatusCode.BadRequest)
+            val name = call.receive<CreateCircleRequest>().name.trim()
+            require(name.isNotEmpty() && name.length <= 64) { "Nieprawidłowa nazwa" }
+            if (!Repo.renameCircle(call.uid, cid, name)) return@patch call.respond(HttpStatusCode.Forbidden)
+            hub.reconnect(Repo.peersOf(call.uid) + call.uid)
+            call.respond(HttpStatusCode.NoContent)
+        }
+
+        delete("/v1/circles/{id}/membership") {
+            val cid = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
+            if (!Repo.isMember(call.uid, cid)) return@delete call.respond(HttpStatusCode.Forbidden)
+            val affected = Repo.peersOf(call.uid) + call.uid // collected before leaving
+            Repo.leaveCircle(call.uid, cid)
+            hub.reconnect(affected)
+            call.respond(HttpStatusCode.NoContent)
         }
 
         get("/v1/circles/{id}/members") {

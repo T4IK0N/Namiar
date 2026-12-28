@@ -11,6 +11,8 @@ import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
+import io.ktor.client.request.delete
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
@@ -61,6 +63,19 @@ class NamiarClient(private val store: KeyValueStore) {
     suspend fun joinCircle(code: String): CircleDto = http.post("${base()}/v1/circles/join") {
         auth(); contentType(ContentType.Application.Json); setBody(JoinCircleRequest(code))
     }.body()
+
+    suspend fun renameMe(name: String) {
+        http.patch("${base()}/v1/me") { auth(); contentType(ContentType.Application.Json); setBody(RegisterRequest(name)) }
+        store.put("name", name)
+    }
+
+    suspend fun renameCircle(id: String, name: String) {
+        http.patch("${base()}/v1/circles/$id") { auth(); contentType(ContentType.Application.Json); setBody(CreateCircleRequest(name)) }
+    }
+
+    suspend fun leaveCircle(id: String) {
+        http.delete("${base()}/v1/circles/$id/membership") { auth() }
+    }
 
     suspend fun members(circleId: String): List<MemberLocation> =
         http.get("${base()}/v1/circles/$circleId/members") { auth() }.body()

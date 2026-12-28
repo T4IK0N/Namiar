@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable data class CreateCircleRequest(val name: String)
 @Serializable data class JoinCircleRequest(val inviteCode: String)
-@Serializable data class CircleDto(val id: String, val name: String, val inviteCode: String)
+@Serializable data class CircleDto(val id: String, val name: String, val inviteCode: String, val ownerId: String? = null)
 
 @Serializable
 enum class Activity { STILL, WALKING, DRIVING, UNKNOWN }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
@@ -319,7 +322,9 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
                         Box(Modifier.size(36.dp, 4.dp).clip(CircleShape).background(cs.outline))
                     }
                     if (st.busy) LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
-                    if (sel != null) CircleHeader(sel.name, sel.inviteCode, st.members.size)
+                    if (sel != null) CircleHeader(
+                        sel.name, sel.inviteCode, st.members.size, isOwner = sel.ownerId == myId,
+                    ) { dialog = it }
                 }
 
                 if (sel == null) {
@@ -346,10 +351,30 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
                 AnimatedVisibility(visible = st.error != null) { ErrorBanner(friendlyError(st.error)) }
             }
         }
+
+        // opaque strip behind the system navigation bar, so the collapsed sheet doesn't show through it
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                .background(cs.surface)
+                .pointerInput(Unit) { detectTapGestures {} } // no taps on the hidden content
+        )
     }
 
+    // rename / leave dialogs
+    val circle = st.selected
+    if (dialog == 3 && circle != null) NameDialog("Nazwa kręgu", circle.name, { dialog = 0 }) { vm.renameCircle(circle.id, it) }
+    if (dialog == 4) NameDialog("Twoje imię", vm.myName, { dialog = 0 }) { vm.renameMe(it) }
+    if (dialog == 5 && circle != null) AlertDialog(
+        onDismissRequest = { dialog = 0 },
+        title = { Text("Wyjść z kręgu „${circle.name}”?") },
+        text = { Text("Przestaniecie widzieć się w tym kręgu. Wrócisz tylko z kodem zaproszenia.") },
+        confirmButton = { Button(onClick = { vm.leaveCircle(circle.id); dialog = 0 }) { Text("Wyjdź") } },
+        dismissButton = { TextButton(onClick = { dialog = 0 }) { Text("Anuluj") } },
+    )
+
     // create / join dialog
-    if (dialog != 0) {
+    if (dialog == 1 || dialog == 2) {
         var text by remember(dialog) { mutableStateOf("") }
         val creating = dialog == 1
         AlertDialog(
@@ -394,6 +419,20 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
     BackgroundSetupDialog(sharing = st.sharing)
 }
 
+@Composable
+private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(value = text, onValueChange = { text = it.take(64) }, singleLine = true) },
+        confirmButton = {
+            Button(enabled = text.isNotBlank(), onClick = { onSave(text); onDismiss() }) { Text("Zapisz") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
+    )
+}
+
 // circle chip in the top bar
 @Composable
 private fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
@@ -413,7 +452,8 @@ private fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
 
 // circle name, member count, invite code (tap to copy) and a share button
 @Composable
-private fun CircleHeader(name: String, code: String, count: Int) {
+private fun CircleHeader(name: String, code: String, count: Int, isOwner: Boolean, onAction: (Int) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
@@ -443,6 +483,15 @@ private fun CircleHeader(name: String, code: String, count: Int) {
             }
             ctx.startActivity(Intent.createChooser(send, "Zaproś do kręgu"))
         }) { Icon(Icons.Default.Share, "Udostępnij kod", tint = cs.primary) }
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Więcej", tint = cs.primary) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                fun pick(action: Int) { menu = false; onAction(action) }
+                if (isOwner) DropdownMenuItem(text = { Text("Zmień nazwę kręgu") }, onClick = { pick(3) })
+                DropdownMenuItem(text = { Text("Zmień moje imię") }, onClick = { pick(4) })
+                DropdownMenuItem(text = { Text("Wyjdź z kręgu") }, onClick = { pick(5) })
+            }
+        }
     }
 }
 
