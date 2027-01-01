@@ -7,6 +7,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.os.PowerManager
+import android.location.LocationManager
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
+import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,6 +25,7 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import app.namiar.MainActivity
 import app.namiar.NamiarApp
 import app.namiar.protocol.Activity
@@ -45,6 +51,24 @@ class TrackingService : Service() {
     private var anchor: Location? = null
     private var stillSince = 0L
     private var lastFlush = 0L
+    private var started = false
+
+    // phone shutting down or location switched on/off
+    private val systemReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SHUTDOWN) {
+                report(false)
+                return
+            }
+            if (locationEnabled() && started) { // the system may have dropped the geofence meanwhile
+                idle = false
+                anchor = null
+                removeGeofence()
+                startUpdates()
+            }
+            report(locationEnabled())
+        }
+    }
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -56,6 +80,11 @@ class TrackingService : Service() {
         super.onCreate()
         fused = LocationServices.getFusedLocationProviderClient(this)
         geofencing = LocationServices.getGeofencingClient(this)
+        ContextCompat.registerReceiver(
+            this, systemReceiver,
+            IntentFilter(Intent.ACTION_SHUTDOWN).apply { addAction(LocationManager.MODE_CHANGED_ACTION) },
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Udostępnianie lokalizacji", NotificationManager.IMPORTANCE_LOW)
@@ -71,6 +100,13 @@ class TrackingService : Service() {
             this, NOTIF_ID, notification("Udostępniam lokalizację"),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         )
+        scheduleHeartbeat()
+        if (intent?.action == ACTION_PING && started) { // heartbeat only, tracking stays as it is
+            report(locationEnabled())
+            return START_STICKY
+        }
+        started = true
+        report(locationEnabled())
         if (intent?.action == ACTION_RESUME) { // wyjście z geofence'a
             anchor = null
             mode = TrackMode.WALKING
@@ -180,12 +216,43 @@ class TrackingService : Service() {
         notify("Postój: GPS uśpiony")
     }
 
+    private fun locationEnabled() =
+        LocationManagerCompat.isLocationEnabled(getSystemService(LocationManager::class.java))
+
+    // short wake lock, so the phone does not fall asleep in the middle of the request
+    private fun report(sharing: Boolean) {
+        val lock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "namiar:status")
+        lock.acquire(15_000)
+        scope.launch {
+            try {
+                app.uploader.flush()
+                withTimeoutOrNull(10_000) { runCatching { app.client.status(sharing) } }
+            } finally {
+                if (lock.isHeld) lock.release()
+            }
+        }
+    }
+
+    private fun heartbeatIntent(): PendingIntent = PendingIntent.getForegroundService(
+        this, 2, Intent(this, TrackingService::class.java).setAction(ACTION_PING), PendingIntent.FLAG_IMMUTABLE
+    )
+
+    private fun scheduleHeartbeat() {
+        getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + HEARTBEAT_MS, heartbeatIntent()
+        )
+    }
+
     private fun stopTracking() {
+        started = false
+        getSystemService(AlarmManager::class.java).cancel(heartbeatIntent())
         fused.removeLocationUpdates(callback)
         removeGeofence()
         app.store.put("sharing", "0")
         scope.launch {
             app.uploader.flush()
+            withTimeoutOrNull(10_000) { runCatching { app.client.status(false) } }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -225,6 +292,7 @@ class TrackingService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(systemReceiver)
         scope.cancel()
         super.onDestroy()
     }
@@ -234,6 +302,8 @@ class TrackingService : Service() {
     companion object {
         const val ACTION_STOP = "app.namiar.STOP"
         const val ACTION_RESUME = "app.namiar.RESUME"
+        const val ACTION_PING = "app.namiar.PING"
+        private const val HEARTBEAT_MS = 10 * 60_000L
         private const val CHANNEL = "tracking"
         private const val NOTIF_ID = 1
     }

@@ -20,6 +20,7 @@ object NamiarColors {
     val Mint = Color(0xFF4FD1C5) // brand color in the dark theme
     val Ember = Color(0xFFFF6B4A) // accent
     val Live = Color(0xFF22C55E) // fresh / online dot
+    val Late = Color(0xFFF5B301) // heartbeats missing
     val Idle = Color(0xFF9AA9A7) // stale / offline dot
 
     // colors assigned to people deterministically from the user id; all readable with white text

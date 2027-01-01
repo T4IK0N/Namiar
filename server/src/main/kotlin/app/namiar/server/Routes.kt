@@ -100,9 +100,15 @@ fun Route.apiRoutes(hub: LiveHub, issueToken: (String) -> String) {
                 .take(500)
             if (points.isNotEmpty()) {
                 Repo.saveLocations(uid, points)
-                hub.publish(MemberLocation(uid, Repo.userName(uid), points.maxBy { it.ts }))
+                hub.publish(Repo.touch(uid, true))
             }
             call.respond(UploadResponse(liveRequested = hub.isWatched(uid)))
+        }
+
+        // heartbeat without GPS, and the "sharing off" signal
+        post("/v1/status") {
+            hub.publish(Repo.touch(call.uid, call.receive<StatusRequest>().sharing))
+            call.respond(HttpStatusCode.NoContent)
         }
 
         webSocket("/v1/live") {

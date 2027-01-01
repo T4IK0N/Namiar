@@ -94,7 +94,7 @@ private fun TripCard(t: Trip, color: String) {
         RouteMap(t, color)
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "${if (t.driving) "Przejazd" else "Spacer"} · ${time.format(Date(t.startTs))}–${time.format(Date(t.endTs))}",
+                "${time.format(Date(t.startTs))}–${time.format(Date(t.endTs))}",
                 style = MaterialTheme.typography.titleSmall,
             )
             Row(Modifier.fillMaxWidth()) {

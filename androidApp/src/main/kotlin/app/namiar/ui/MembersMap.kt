@@ -1,5 +1,6 @@
 package app.namiar.ui
 
+import android.graphics.RectF
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -76,7 +77,18 @@ fun MembersMap(
             mapView.also { mv ->
                 mv.getMapAsync { m ->
                     m.uiSettings.isLogoEnabled = false // the attribution stays visible, only the logo is hidden
-                    m.uiSettings.isCompassEnabled = false
+                    m.uiSettings.isCompassEnabled = true // tap turns the map north
+                    m.uiSettings.setCompassFadeFacingNorth(false)
+                    m.addOnMapClickListener { tap -> // tap on a dot zooms to that person
+                        val c = m.projection.toScreenLocation(tap)
+                        val r = 16 * context.resources.displayMetrics.density
+                        val hit = m.queryRenderedFeatures(
+                            RectF(c.x - r, c.y - r, c.x + r, c.y + r), "members-halo", "members-circle"
+                        ).firstOrNull()?.getStringProperty("userId")
+                        val p = latestMembers.find { it.userId == hit }?.point
+                        if (p != null) m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(p.lat, p.lon), 15.5), 700)
+                        p != null
+                    }
                     m.setStyle(STYLE_URL) { style ->
                         style.addSource(GeoJsonSource("members")) // one GeoJSON source holds all members
                         style.addLayer(
@@ -96,7 +108,7 @@ fun MembersMap(
                                 textFont(arrayOf("Noto Sans Regular")),
                                 textSize(12.5f),
                                 textColor("#10201F"),
-                                textOffset(arrayOf(0f, 1.9f)),
+                                textOffset(arrayOf(0f, 2.1f)),
                                 textAnchor(Property.TEXT_ANCHOR_TOP),
                                 textHaloColor("#FFFFFF"), textHaloWidth(1.8f),
                                 textAllowOverlap(true),
@@ -115,6 +127,7 @@ fun MembersMap(
         m.setPadding(0, topPx, 0, bottomPx)
         val margin = (8 * context.resources.displayMetrics.density).toInt()
         m.uiSettings.setAttributionMargins(margin, 0, 0, bottomPx + margin)
+        m.uiSettings.setCompassMargins(0, topPx + margin, margin, 0) // just below the top bar
     }
 
     // push new positions into the map source (and frame everyone once)
@@ -126,6 +139,7 @@ fun MembersMap(
             Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).also {
                 val kmh = speedKmh(mem)
                 it.addStringProperty("label", if (kmh > 0) "${mem.name} · $kmh km/h" else mem.name)
+                it.addStringProperty("userId", mem.userId)
                 it.addStringProperty("color", memberColorHex(mem.userId))
             }
         }

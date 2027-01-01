@@ -61,6 +61,13 @@ object LastLocations : PointTable("last_locations") {
     override val primaryKey = PrimaryKey(userId)
 }
 
+object Presence : Table("presence") {
+    val userId = varchar("user_id", 36)
+    val seenAt = long("seen_at")
+    val sharing = bool("sharing")
+    override val primaryKey = PrimaryKey(userId)
+}
+
 object Db {
     fun init(url: String, user: String, password: String) {
         val ds = HikariDataSource(HikariConfig().apply {
@@ -71,7 +78,7 @@ object Db {
             minimumIdle = 1
         })
         Database.connect(ds)
-        transaction { SchemaUtils.createMissingTablesAndColumns(Users, Circles, Memberships, Locations, LastLocations) }
+        transaction { SchemaUtils.createMissingTablesAndColumns(Users, Circles, Memberships, Locations, LastLocations, Presence) }
     }
 }
 
@@ -154,14 +161,25 @@ object Repo {
         Memberships
             .join(Users, JoinType.INNER, Memberships.userId, Users.id)
             .join(LastLocations, JoinType.LEFT, Users.id, LastLocations.userId)
+            .join(Presence, JoinType.LEFT, Users.id, Presence.userId)
             .selectAll().where { Memberships.circleId eq circle }
-            .map { r ->
-                MemberLocation(
-                    userId = r[Users.id],
-                    name = r[Users.name],
-                    point = r.getOrNull(LastLocations.ts)?.let { pointFrom(r, LastLocations) },
-                )
-            }
+            .map(::memberFrom)
+    }
+
+    private fun memberFrom(r: ResultRow) = MemberLocation(
+        userId = r[Users.id],
+        name = r[Users.name],
+        point = r.getOrNull(LastLocations.ts)?.let { pointFrom(r, LastLocations) },
+        sharing = r.getOrNull(Presence.sharing) ?: true,
+        seenAt = r.getOrNull(Presence.seenAt),
+    )
+
+    // records the contact and returns the fresh state for live viewers
+    suspend fun touch(user: String, isSharing: Boolean): MemberLocation = db {
+        Presence.upsert { it[userId] = user; it[seenAt] = System.currentTimeMillis(); it[sharing] = isSharing }
+        Users.join(LastLocations, JoinType.LEFT, Users.id, LastLocations.userId)
+            .join(Presence, JoinType.LEFT, Users.id, Presence.userId)
+            .selectAll().where { Users.id eq user }.single().let(::memberFrom)
     }
 
     /** All other users with whom [user] shares any circle. **/

@@ -9,6 +9,11 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.Canvas
@@ -88,17 +93,27 @@ fun NamiarScreen(vm: MainViewModel) {
     val st by vm.state.collectAsStateWithLifecycle()
     val view = LocalView.current
     val dark = isSystemInDarkTheme()
+    // read during composition, otherwise opening the history does not re-run the effect
+    val lightBars = st.registered && (st.history == null || !dark)
     SideEffect {
         val window = (view.context as? AndroidActivity)?.window ?: return@SideEffect
         val c = WindowCompat.getInsetsController(window, view)
-        c.isAppearanceLightStatusBars = st.registered && (st.history == null || !dark) // light map or light history
+        c.isAppearanceLightStatusBars = lightBars
         c.isAppearanceLightNavigationBars = !dark
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         if (!st.registered) SetupScreen(st, vm)
         else Box {
             HomeScreen(st, vm) // stays composed, so the map and sheet keep their state
-            st.history?.let { HistoryScreen(it, onBack = vm::closeHistory, onRetry = { vm.openHistory(it.member) }) }
+            var shown by remember { mutableStateOf(st.history) } // kept for the exit animation
+            st.history?.let { shown = it }
+            AnimatedVisibility(
+                visible = st.history != null,
+                enter = slideInHorizontally(tween(320)) { it } + fadeIn(tween(320)),
+                exit = slideOutHorizontally(tween(260)) { it } + fadeOut(tween(260)),
+            ) {
+                shown?.let { h -> HistoryScreen(h, onBack = vm::closeHistory, onRetry = { vm.openHistory(h.member) }) }
+            }
         }
     }
 }
@@ -523,7 +538,7 @@ private fun MemberRow(m: MemberLocation, isMe: Boolean, now: Long, onHistory: ()
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Avatar(m.name, m.userId, status.fresh)
+        Avatar(m.name, m.userId, status.dot)
         Column(Modifier.weight(1f)) {
             Text(
                 if (isMe) "${m.name} (Ty)" else m.name,
@@ -540,9 +555,9 @@ private fun MemberRow(m: MemberLocation, isMe: Boolean, now: Long, onHistory: ()
     }
 }
 
-// colored initial with a freshness dot (green = seen in the last 3 minutes)
+// colored initial with a connection dot (see dotColor)
 @Composable
-private fun Avatar(name: String, userId: String, fresh: Boolean) {
+private fun Avatar(name: String, userId: String, dot: Color) {
     val cs = MaterialTheme.colorScheme
     Box(Modifier.size(46.dp)) {
         Box(
@@ -557,7 +572,7 @@ private fun Avatar(name: String, userId: String, fresh: Boolean) {
         Box(
             Modifier.align(Alignment.BottomEnd).size(15.dp).clip(CircleShape).background(cs.surface)
                 .padding(2.5.dp).clip(CircleShape)
-                .background(if (fresh) NamiarColors.Live else NamiarColors.Idle)
+                .background(dot)
         )
     }
 }
@@ -658,14 +673,25 @@ private fun ErrorBanner(text: String) {
 internal fun speedKmh(m: MemberLocation): Int = ((m.point?.speed ?: 0f) * 3.6f).roundToInt()
 
 // what a member row displays
-private data class Status(val text: String, val fresh: Boolean, val moving: Boolean)
+private data class Status(val text: String, val dot: Color, val moving: Boolean)
+
+// green: phone reports in, yellow: heartbeats are missing, gray: not sharing or silent for long
+private fun dotColor(m: MemberLocation, now: Long): Color {
+    val age = m.seenAt?.let { now - it }
+    return when {
+        !m.sharing || age == null || age > 45 * 60_000 -> NamiarColors.Idle
+        age > 15 * 60_000 -> NamiarColors.Late
+        else -> NamiarColors.Live
+    }
+}
 
 // builds the status line, e.g. moving speed + how long ago (UI texts are Polish)
 private fun statusOf(m: MemberLocation, now: Long): Status {
-    val p = m.point ?: return Status("Brak lokalizacji", fresh = false, moving = false)
+    val p = m.point ?: return Status("Brak lokalizacji", dotColor(m, now), moving = false)
     val mins = ((now - p.ts) / 60_000).coerceAtLeast(0)
     val kmh = speedKmh(m)
     val what = when {
+        !m.sharing -> "Nie udostępnia"
         kmh >= 1 && p.activity == Motion.DRIVING -> "Jedzie · $kmh km/h"
         kmh >= 1 -> "W ruchu · $kmh km/h"
         else -> "Stoi"
@@ -676,7 +702,7 @@ private fun statusOf(m: MemberLocation, now: Long): Status {
         mins < 1440 -> "${mins / 60} godz. temu"
         else -> "${mins / 1440} dn. temu"
     }
-    return Status("$what · $ago", fresh = mins < 3, moving = kmh >= 1 && mins < 3)
+    return Status("$what · $ago", dotColor(m, now), moving = m.sharing && kmh >= 1 && mins < 3)
 }
 
 // Polish plural forms: 1 osoba, 2-4 osoby, 5+ osób
