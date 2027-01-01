@@ -38,7 +38,7 @@ Dodatkowe zabiegi:
 ```
 Aplikacja Android (Kotlin, Compose)   Twój serwer (Docker Compose)
 ┌───────────────────────────┐         ┌──────────────────────────────────┐
-│ TrackingService           │  HTTPS  │ Caddy (automatyczny TLS)         │
+│ TrackingService           │  HTTPS  │ Reverse proxy / tunel (TLS)      │
 │  FusedLocationProvider    ├────────►│   └─► API Ktor                   │
 │  + tryb postoju (geofence)│ paczki  │         ├─ REST: kręgi, upload   │
 │ shared/ (KMP)             │         │         ├─ WebSocket: na żywo    │
@@ -56,17 +56,17 @@ Aplikacja Android (Kotlin, Compose)   Twój serwer (Docker Compose)
 | `shared/` | Logika klienta w KMP: klient HTTP/WebSocket (Ktor), `TrackingPolicy`, bufor punktów, uploader |
 | `androidApp/` | Aplikacja Android: interfejs Jetpack Compose, mapa MapLibre, serwis lokalizacji na pierwszym planie, odbiornik geofence |
 | `server/` | Serwer Ktor z Exposed + PostgreSQL, kanał na żywo przez WebSocket, JWT |
-| `docker-compose.yml`, `Caddyfile` | Konfiguracja produkcyjna: PostgreSQL, API, Caddy z automatycznym HTTPS |
+| `docker-compose.yml` | Konfiguracja produkcyjna: PostgreSQL i API |
 
 ### Stos technologiczny
 
-Kotlin 2.0 · Ktor 3 (serwer i klient) · kotlinx.serialization · Exposed · PostgreSQL 16 · Caddy 2 · Jetpack Compose (Material 3) · Google Play Services Location (Fused provider i Geofencing) · MapLibre Native · kafelki OpenFreeMap
+Kotlin 2.0 · Ktor 3 (serwer i klient) · kotlinx.serialization · Exposed · PostgreSQL 16 · Jetpack Compose (Material 3) · Google Play Services Location (Fused provider i Geofencing) · MapLibre Native · kafelki OpenFreeMap
 
 ## Szybki start
 
 ### 1. Uruchom serwer
 
-Potrzebujesz serwera z Linuxem i Dockerem oraz domeny wskazującej na niego (otwarte porty 80 i 443).
+Potrzebujesz serwera z Linuxem i Dockerem oraz publicznego adresu HTTPS dla API, zapewnionego przez własne reverse proxy lub tunel (np. Cloudflare Tunnel).
 
 ```bash
 git clone https://github.com/T4IK0N/namiar.git
@@ -77,7 +77,6 @@ Uzupełnij `.env`:
 
 | Zmienna | Opis |
 |---|---|
-| `DOMAIN` | Publiczna domena serwera, np. `namiar.example.com` |
 | `POSTGRES_PASSWORD` | Hasło do bazy danych |
 | `JWT_SECRET` | Minimum 32 znaki, wygeneruj przez `openssl rand -hex 32` |
 | `RETENTION_DAYS` | Jak długo przechowywać historię lokalizacji (domyślnie `14`) |
@@ -89,7 +88,7 @@ docker compose up -d --build
 curl https://namiar.example.com/health   # -> ok
 ```
 
-Masz już reverse proxy? Usuń usługę `caddy` i wystaw `api:8080` przez swoje proxy. Musi przepuszczać WebSocket.
+Stos sam nie obsługuje HTTPS. Skieruj swoje reverse proxy lub tunel na API (`api:8080` w sieci Dockera). Musi przepuszczać WebSocket. Przy Cloudflare Tunnel nie trzeba otwierać portów 80 ani 443.
 
 Limity pamięci w pliku compose utrzymują cały stos w małych rozmiarach (ok. 320 MB dla API i 256 MB dla PostgreSQL).
 
@@ -129,7 +128,7 @@ Wszystkie endpointy poza `/health` i `/v1/register` wymagają nagłówka `Author
 - Wszystko zostaje na Twoim serwerze. Nie ma analityki, reklam ani zewnętrznych SDK poza Google Play Services (do lokalizacji) i serwerem kafelków mapy.
 - Konta są anonimowe: wyświetlana nazwa i losowy identyfikator, bez adresu e-mail i numeru telefonu.
 - Historia lokalizacji jest usuwana po `RETENTION_DAYS`. Tylko członkowie kręgu widzą się nawzajem.
-- Ruch jest szyfrowany TLS (Caddy sam pobiera certyfikaty). Lokalizacje **nie** są szyfrowane end-to-end, więc administrator serwera może je odczytać.
+- Ruch jest szyfrowany TLS (zapewnia je reverse proxy lub tunel). Jeśli TLS kończy się u zewnętrznego dostawcy (tak działa Cloudflare Tunnel), może on technicznie odczytać ten ruch. Lokalizacje **nie** są szyfrowane end-to-end, więc administrator serwera może je odczytać.
 - Rejestracja jest domyślnie otwarta. Jeśli serwer jest publiczny, postaw go za VPN-em albo dodaj klucz rejestracji lub limit zapytań.
 
 ## Znane ograniczenia

@@ -38,7 +38,7 @@ More tricks:
 ```
 Android app (Kotlin, Compose)         Your server (Docker Compose)
 ┌───────────────────────────┐         ┌──────────────────────────────────┐
-│ TrackingService           │  HTTPS  │ Caddy (automatic TLS)            │
+│ TrackingService           │  HTTPS  │ Reverse proxy / tunnel (TLS)     │
 │  FusedLocationProvider    ├────────►│   └─► Ktor API                   │
 │  + geofence idle mode     │ batches │         ├─ REST: circles, upload │
 │ shared/ (KMP)             │         │         ├─ WebSocket: live feed  │
@@ -56,17 +56,17 @@ Android app (Kotlin, Compose)         Your server (Docker Compose)
 | `shared/` | Client logic in KMP: Ktor HTTP/WebSocket client, `TrackingPolicy`, point buffer, uploader |
 | `androidApp/` | Android app: Jetpack Compose UI, MapLibre map, foreground location service, geofence receiver |
 | `server/` | Ktor server with Exposed + PostgreSQL, WebSocket live feed, JWT auth |
-| `docker-compose.yml`, `Caddyfile` | Production setup: PostgreSQL, API, Caddy with automatic HTTPS |
+| `docker-compose.yml` | Production setup: PostgreSQL and API |
 
 ### Tech stack
 
-Kotlin 2.0 · Ktor 3 (server and client) · kotlinx.serialization · Exposed · PostgreSQL 16 · Caddy 2 · Jetpack Compose (Material 3) · Google Play Services Location (Fused provider and Geofencing) · MapLibre Native · OpenFreeMap tiles
+Kotlin 2.0 · Ktor 3 (server and client) · kotlinx.serialization · Exposed · PostgreSQL 16 · Jetpack Compose (Material 3) · Google Play Services Location (Fused provider and Geofencing) · MapLibre Native · OpenFreeMap tiles
 
 ## Getting started
 
 ### 1. Run the server
 
-You need a Linux host with Docker and a domain pointing to it (ports 80 and 443 open).
+You need a Linux host with Docker and a public HTTPS address for the API, provided by your own reverse proxy or a tunnel (for example Cloudflare Tunnel).
 
 ```bash
 git clone https://github.com/T4IK0N/namiar.git
@@ -77,7 +77,6 @@ Edit `.env`:
 
 | Variable | Description |
 |---|---|
-| `DOMAIN` | Public domain of your server, e.g. `namiar.example.com` |
 | `POSTGRES_PASSWORD` | Database password |
 | `JWT_SECRET` | At least 32 characters, generate with `openssl rand -hex 32` |
 | `RETENTION_DAYS` | How long location history is kept (default `14`) |
@@ -89,7 +88,7 @@ docker compose up -d --build
 curl https://namiar.example.com/health   # -> ok
 ```
 
-Already have a reverse proxy? Remove the `caddy` service and expose `api:8080` through your proxy. WebSocket upgrades must be allowed.
+The stack does not handle HTTPS itself. Point your reverse proxy or tunnel at the API (`api:8080` on the Docker network). WebSocket upgrades must be allowed. With Cloudflare Tunnel you do not need to open ports 80 or 443.
 
 Memory limits in the compose file keep the whole stack small (about 320 MB for the API, 256 MB for PostgreSQL).
 
@@ -129,7 +128,7 @@ All endpoints except `/health` and `/v1/register` require `Authorization: Bearer
 - Everything stays on your server. There are no analytics, ads or third-party SDKs besides Google Play Services (used for location) and the map tile server.
 - Accounts are anonymous: a display name and a random ID, no email or phone number.
 - Location history is deleted after `RETENTION_DAYS`. Only members of a circle can see each other.
-- Traffic is encrypted with TLS (Caddy obtains certificates automatically). Locations are **not** end-to-end encrypted, so the server operator can read them.
+- Traffic is encrypted with TLS (provided by your reverse proxy or tunnel). If it terminates TLS at a third party (Cloudflare Tunnel does), that provider can technically read the traffic. Locations are **not** end-to-end encrypted, so the server operator can read them.
 - Registration is open by default. If your server is public, put it behind a VPN, add a registration key or rate limiting.
 
 ## Known limitations
