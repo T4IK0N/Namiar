@@ -78,6 +78,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.lifecycle.LifecycleEventObserver
 
 // root composable: setup screen until registered, then the map screen
@@ -248,7 +249,7 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
                 color = cs.surface.copy(alpha = 0.96f),
                 shadowElevation = 8.dp,
             ) {
-                Row(Modifier.height(54.dp).padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.height(46.dp).padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (st.circles.isEmpty()) {
                         Text("Namiar", Modifier.padding(start = 14.dp).weight(1f), style = MaterialTheme.typography.titleMedium)
                     } else {
@@ -299,7 +300,7 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
                         settle(target, velocity)
                     },
                 ),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            shape = androidx.compose.ui.graphics.RectangleShape,
             color = cs.surface,
             shadowElevation = 20.dp,
         ) {
@@ -309,21 +310,31 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
             ) {
                 val sel = st.selected
 
-                // the part that stays on screen when the sheet is collapsed
-                Column(Modifier.onSizeChanged { peekPx = it.height }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // handle: drag it, or tap to collapse / expand
-                    Box(
-                        Modifier.fillMaxWidth().height(20.dp).clickable(
+                // the part that stays on screen when the sheet is collapsed (tap or drag it)
+                Column(
+                    Modifier
+                        .onSizeChanged { peekPx = it.height }
+                        .heightIn(min = 20.dp)
+                        .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) { scope.launch { settle(if (collapsed) 0f else maxOffsetPx) } },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(Modifier.size(36.dp, 4.dp).clip(CircleShape).background(cs.outline))
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (st.busy) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 5.dp),
+                            strokeCap = StrokeCap.Butt,
+                        )
                     }
-                    if (st.busy) LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
+
                     if (sel != null) CircleHeader(
-                        sel.name, sel.inviteCode, st.members.size, isOwner = sel.ownerId == myId,
+                        sel.name,
+                        sel.inviteCode,
+                        st.members.size,
+                        isOwner = sel.ownerId == myId,
                     ) { dialog = it }
                 }
 
