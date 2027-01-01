@@ -79,7 +79,7 @@ Edit `.env`:
 |---|---|
 | `POSTGRES_PASSWORD` | Database password |
 | `JWT_SECRET` | At least 32 characters, generate with `openssl rand -hex 32` |
-| `RETENTION_DAYS` | How long location history is kept (default `14`) |
+| `RETENTION_DAYS` | How long location history is kept (default and maximum `7`) |
 
 Start everything:
 

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import app.namiar.NamiarApp
 import app.namiar.protocol.CircleDto
 import app.namiar.protocol.MemberLocation
+import app.namiar.protocol.Trip
 import app.namiar.tracking.TrackingService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -19,7 +20,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+// trips == null while loading
+data class HistoryState(val member: MemberLocation, val trips: List<Trip>? = null, val error: String? = null)
+
 data class UiState(
+    val history: HistoryState? = null,
     val registered: Boolean = false,
     val serverUrl: String = "",
     val circles: List<CircleDto> = emptyList(),
@@ -84,6 +89,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun renameMe(name: String) = launchSafe { client.renameMe(name.trim()); loadCircles() }
     fun renameCircle(id: String, name: String) = launchSafe { client.renameCircle(id, name.trim()); loadCircles() }
     fun leaveCircle(id: String) = launchSafe { client.leaveCircle(id); loadCircles() }
+
+    private var historyJob: Job? = null
+
+    // fetched only on demand, never polled
+    fun openHistory(member: MemberLocation) {
+        val circle = _state.value.selected ?: return
+        historyJob?.cancel()
+        _state.update { it.copy(history = HistoryState(member)) }
+        historyJob = viewModelScope.launch {
+            val result = try {
+                HistoryState(member, client.history(circle.id, member.userId).sortedByDescending { it.startTs })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                HistoryState(member, error = "Nie udało się pobrać historii.")
+            }
+            _state.update { it.copy(history = result) }
+        }
+    }
+
+    fun closeHistory() {
+        historyJob?.cancel()
+        _state.update { it.copy(history = null) }
+    }
 
     fun select(c: CircleDto) {
         _state.update { it.copy(selected = c, members = emptyList()) }

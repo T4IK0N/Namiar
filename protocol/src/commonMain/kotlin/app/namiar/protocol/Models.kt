@@ -31,3 +31,16 @@ data class LocationPoint(
 @Serializable data class UploadResponse(val liveRequested: Boolean)
 
 @Serializable data class MemberLocation(val userId: String, val name: String, val point: LocationPoint?)
+
+// one block of movement; path is simplified and holds only what the thumbnail needs
+@Serializable data class PathPoint(val lat: Double, val lon: Double)
+
+@Serializable
+data class Trip(
+    val startTs: Long,
+    val endTs: Long,
+    val distanceM: Int,
+    val maxSpeed: Float, // m/s
+    val driving: Boolean,
+    val path: List<PathPoint>,
+)

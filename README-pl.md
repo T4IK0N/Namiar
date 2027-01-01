@@ -79,7 +79,7 @@ Uzupełnij `.env`:
 |---|---|
 | `POSTGRES_PASSWORD` | Hasło do bazy danych |
 | `JWT_SECRET` | Minimum 32 znaki, wygeneruj przez `openssl rand -hex 32` |
-| `RETENTION_DAYS` | Jak długo przechowywać historię lokalizacji (domyślnie `14`) |
+| `RETENTION_DAYS` | Jak długo przechowywać historię lokalizacji (domyślnie i maksymalnie `7`) |
 
 Uruchom całość:
 

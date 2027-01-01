@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
@@ -90,11 +91,15 @@ fun NamiarScreen(vm: MainViewModel) {
     SideEffect {
         val window = (view.context as? AndroidActivity)?.window ?: return@SideEffect
         val c = WindowCompat.getInsetsController(window, view)
-        c.isAppearanceLightStatusBars = st.registered // the map is light, the setup header is dark
+        c.isAppearanceLightStatusBars = st.registered && (st.history == null || !dark) // light map or light history
         c.isAppearanceLightNavigationBars = !dark
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        if (!st.registered) SetupScreen(st, vm) else HomeScreen(st, vm)
+        if (!st.registered) SetupScreen(st, vm)
+        else Box {
+            HomeScreen(st, vm) // stays composed, so the map and sheet keep their state
+            st.history?.let { HistoryScreen(it, onBack = vm::closeHistory, onRetry = { vm.openHistory(it.member) }) }
+        }
     }
 }
 
@@ -351,7 +356,7 @@ private fun HomeScreen(st: UiState, vm: MainViewModel) {
                     }
                     LazyColumn(Modifier.heightIn(max = 236.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(sorted, key = { it.userId }) { m ->
-                            MemberRow(m, isMe = m.userId == myId, now = now) {
+                            MemberRow(m, isMe = m.userId == myId, now = now, onHistory = { vm.openHistory(m) }) {
                                 if (m.point != null) focus = FocusRequest(m.userId, focus.tick + 1)
                             }
                         }
@@ -508,7 +513,7 @@ private fun CircleHeader(name: String, code: String, count: Int, isOwner: Boolea
 
 // tap to focus the map on this person
 @Composable
-private fun MemberRow(m: MemberLocation, isMe: Boolean, now: Long, onClick: () -> Unit) {
+private fun MemberRow(m: MemberLocation, isMe: Boolean, now: Long, onHistory: () -> Unit, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val status = statusOf(m, now)
     Row(
@@ -531,6 +536,7 @@ private fun MemberRow(m: MemberLocation, isMe: Boolean, now: Long, onClick: () -
             )
         }
         BatteryPill(m.point?.battery ?: -1)
+        IconButton(onClick = onHistory) { Icon(Icons.Default.DateRange, "Historia podróży", tint = cs.primary) }
     }
 }
 

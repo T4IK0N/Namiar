@@ -80,6 +80,9 @@ class NamiarClient(private val store: KeyValueStore) {
     suspend fun members(circleId: String): List<MemberLocation> =
         http.get("${base()}/v1/circles/$circleId/members") { auth() }.body()
 
+    suspend fun history(circleId: String, userId: String): List<Trip> =
+        http.get("${base()}/v1/circles/$circleId/members/$userId/history") { auth() }.body()
+
     suspend fun upload(points: List<LocationPoint>): UploadResponse =
         http.post("${base()}/v1/locations") {
             auth(); contentType(ContentType.Application.Json); setBody(UploadBatch(points))

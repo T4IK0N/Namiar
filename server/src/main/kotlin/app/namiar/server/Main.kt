@@ -39,7 +39,7 @@ fun Application.module() {
     val secret = env("JWT_SECRET")
     require(secret.length >= 32) { "JWT_SECRET musi mieć min. 32 znaki" }
     val algorithm = Algorithm.HMAC256(secret)
-    val retentionDays = env("RETENTION_DAYS", "14").toLong()
+    val retentionDays = env("RETENTION_DAYS", "7").toLong().coerceIn(1, 7)
 
     Db.init(
         url = env("DB_URL", "jdbc:postgresql://db:5432/namiar"),

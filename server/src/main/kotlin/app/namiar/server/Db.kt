@@ -9,6 +9,7 @@ import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.greaterEq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -190,6 +191,12 @@ object Repo {
                 it[activity] = newest.activity.name
             }
         }
+    }
+
+    suspend fun history(user: String, since: Long): List<LocationPoint> = db {
+        Locations.selectAll().where { (Locations.userId eq user) and (Locations.ts greaterEq since) }
+            .orderBy(Locations.ts)
+            .map { pointFrom(it, Locations) }
     }
 
     suspend fun deleteOlderThan(cutoff: Long) = db { Locations.deleteWhere { ts less cutoff } }

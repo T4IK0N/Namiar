@@ -82,6 +82,16 @@ fun Route.apiRoutes(hub: LiveHub, issueToken: (String) -> String) {
             call.respond(Repo.membersWithLast(cid))
         }
 
+        get("/v1/circles/{id}/members/{userId}/history") {
+            val cid = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
+            val target = call.parameters["userId"] ?: return@get call.respond(HttpStatusCode.BadRequest)
+            if (!Repo.isMember(call.uid, cid) || !Repo.isMember(target, cid)) {
+                return@get call.respond(HttpStatusCode.Forbidden)
+            }
+            val since = System.currentTimeMillis() - 7 * 24 * 3600 * 1000L
+            call.respond(buildTrips(Repo.history(target, since)))
+        }
+
         post("/v1/locations") {
             val uid = call.uid
             val now = System.currentTimeMillis()
